@@ -1,0 +1,51 @@
+name: Build SONIQ APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source archive
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
+
+      - name: Extract Android project
+        run: |
+          unzip -q SONIQ-android-studio-project.zip -d build-workspace
+          test -f build-workspace/soniq/gradlew
+          cd build-workspace/soniq
+          chmod +x gradlew
+
+      - name: Build debug and release APKs
+        working-directory: build-workspace/soniq
+        run: ./gradlew assembleDebug assembleRelease
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: SONIQ-apks
+          if-no-files-found: error
+          path: |
+            build-workspace/soniq/app/build/outputs/apk/debug/*.apk
+            build-workspace/soniq/app/build/outputs/apk/release/*.apk
