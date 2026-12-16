@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed stale global-output status when SONIQ is off: platform effect objects are released and the
+  app now explicitly reports that system processing is inactive.
 - Distinguished API-level `AudioEffect` acceptance from verified audible processing in reports and
   user-facing status text.
 - Marked source-app session announcements as informational rather than a passing processing test.

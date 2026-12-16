@@ -53,13 +53,13 @@ fun SettingsScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("Android audio effects", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (SoniqRuntime.masterOn) "SONIQ is enabled" else "Turn SONIQ on to attach effects",
+                        if (s.on(P.MASTER)) "SONIQ is enabled" else "SONIQ is OFF; system effects are released",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (SoniqRuntime.masterOn) C.Good else C.Muted
+                        color = if (s.on(P.MASTER)) C.Good else C.Warn
                     )
                 }
                 Switch(
-                    checked = SoniqRuntime.masterOn,
+                    checked = s.on(P.MASTER),
                     onCheckedChange = { enabled ->
                         SoniqRuntime.setMaster(enabled)
                     }
@@ -71,8 +71,9 @@ fun SettingsScreen() {
             )
             Text(
                 when {
+                    !s.on(P.MASTER) -> "SONIQ is OFF. Turn it on to attempt platform effects. System-wide audio changes are never assumed from API object creation."
                     sessions.any { it.sessionId == 0 } ->
-                        "An effect instance was accepted on Android's output mix. Audio processing is NOT verified; test by listening."
+                        "An effect instance was accepted on Android's output mix. Audio processing is NOT verified; use a controlled signal comparison."
                     sessions.isEmpty() -> "No compatible app session is attached right now. Start playback in another app."
                     else -> "Attached app sessions: ${sessions.joinToString { it.pkg }}"
                 },

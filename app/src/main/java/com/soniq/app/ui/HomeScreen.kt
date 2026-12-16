@@ -137,6 +137,7 @@ fun HomeScreen() {
             StatusRow("SONIQ player", if (pl.playing) "Playing through DSP" else "Idle", if (pl.playing) C.Good else C.Muted)
             StatusRow(
                 "Other apps", when {
+                    !on -> "SONIQ is OFF — system effects are released"
                     sessions.any { it.sessionId == 0 } -> "Output-mix API accepted; audio unverified"
                     sessions.isEmpty() -> "No app has shared an audio session"
                     sessions.any { view -> view.reports.any { it.stage == com.soniq.app.audio.PlatformEffects.Stage.PARAMETERS_APPLIED && it.status == com.soniq.app.audio.PlatformEffects.Status.ACCEPTED } } ->

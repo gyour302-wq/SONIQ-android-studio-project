@@ -34,6 +34,7 @@ class PlatformEffects {
         AUDIO_CHANGE_VERIFIED,
         DEVICE_VERIFIED,
         RESOURCE_RELEASED,
+        PROCESSING_DISABLED,
     }
     enum class Status { ACCEPTED, FAILED, UNSUPPORTED, NOT_TESTED }
     data class Report(val effect: String, val stage: Stage, val status: Status, val detail: String)
@@ -82,11 +83,13 @@ class PlatformEffects {
         entries.remove(sessionId)?.let(::dispose)
         val e = Entry(sessionId, pkg)
         entries[sessionId] = e
-        if (globalMix != null) {
+        if (!masterOn) {
+            reportDisabled(e)
+        } else if (globalMix != null) {
             e.reports += Report("Global output effect", Stage.SESSION_ATTACHED, Status.NOT_TESTED,
                 "Per-app effects skipped to avoid duplicate processing. Global output audio change is not verified.")
         } else {
-            if (!activate(e, s, masterOn)) reportInactive(e)
+            if (!activate(e, s, true)) reportInactive(e)
         }
         publish()
     }
@@ -100,9 +103,27 @@ class PlatformEffects {
 
     @Synchronized
     fun applyAll(s: Settings, masterOn: Boolean) {
+        if (!masterOn) {
+            globalMix?.let(::dispose)
+            globalMix = null
+            globalAttempted = false
+            entries.values.forEach { entry ->
+                dispose(entry)
+                val releaseFailures = entry.reports.filter {
+                    it.stage == Stage.RESOURCE_RELEASED && it.status == Status.FAILED
+                }
+                entry.reports.clear()
+                entry.reports.addAll(releaseFailures)
+                reportDisabled(entry)
+            }
+            addLog("SONIQ is OFF; all platform effect instances released")
+            publish()
+            return
+        }
+
         if (masterOn) ensureGlobalMix(s)
         globalMix?.let { global ->
-            if (!apply(global, s, masterOn)) {
+            if (!apply(global, s, true)) {
                 dispose(global)
                 globalMix = null
                 addLog("Global output effect failed while applying settings; ${failureSummary(global)}; falling back to app sessions")
@@ -116,11 +137,11 @@ class PlatformEffects {
                     "Per-app effects skipped to avoid duplicate processing. Global output audio change is not verified.")
             } else {
                 if (entry.hasEffects) {
-                    if (!apply(entry, s, masterOn)) {
+                    if (!apply(entry, s, true)) {
                         dispose(entry)
-                        if (!activate(entry, s, masterOn)) reportInactive(entry)
+                        if (!activate(entry, s, true)) reportInactive(entry)
                     }
-                } else if (!activate(entry, s, masterOn)) {
+                } else if (!activate(entry, s, true)) {
                     reportInactive(entry)
                 }
             }
@@ -137,14 +158,23 @@ class PlatformEffects {
         globalMix?.let(::dispose)
         globalMix = null
         globalAttempted = false
-        if (masterOn) ensureGlobalMix(s)
+        if (!masterOn) {
+            openSessions.forEach { (sessionId, pkg) ->
+                val entry = Entry(sessionId, pkg)
+                reportDisabled(entry)
+                entries[sessionId] = entry
+            }
+            publish()
+            return
+        }
+        ensureGlobalMix(s)
         openSessions.forEach { (sessionId, pkg) ->
             val entry = Entry(sessionId, pkg)
             entries[sessionId] = entry
             if (globalMix != null) {
                 entry.reports += Report("Global output effect", Stage.SESSION_ATTACHED, Status.NOT_TESTED,
                     "Output mix API accepted effect creation; route-specific audible processing is unverified.")
-            } else if (!activate(entry, s, masterOn)) {
+            } else if (!activate(entry, s, true)) {
                 reportInactive(entry)
             }
         }
@@ -265,6 +295,11 @@ class PlatformEffects {
     private fun reportInactive(e: Entry) {
         e.reports += Report("Processing path", Stage.PARAMETERS_APPLIED, Status.FAILED,
             "No supported effect path accepted the current settings. Original app audio is not muted or intercepted.")
+    }
+
+    private fun reportDisabled(e: Entry) {
+        e.reports += Report("Processing path", Stage.PROCESSING_DISABLED, Status.NOT_TESTED,
+            "SONIQ is OFF. No system effects are active; original app audio is unchanged.")
     }
 
     // ---------------------------------------------------------------- parameter mapping

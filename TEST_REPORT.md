@@ -16,6 +16,11 @@
 | Redmi Note 9S / Android 12 | NOT TESTED | Device unavailable in this environment |
 | Bluetooth, wired, speaker | NOT TESTED | No route-specific audio measurements |
 
+The current screenshot supplied by the user shows **SONIQ OFF** and the foreground service stopped.
+That is expected to mean system effects are inactive; an earlier UI could still show a retained
+session-0 object as accepted. The current source change releases it when switched off and reports the
+off state explicitly. This follow-up change still needs its own CI build before distributing its APK.
+
 The installed local JDK 27 is incompatible with the project's Kotlin version, and local dependency
 resolution is blocked by DNS. CI used JDK 17 and successfully built this exact commit. The first
 CI attempt found Kotlin type errors; a subsequent CI run passed after they were fixed. A later

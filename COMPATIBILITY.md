@@ -40,6 +40,7 @@ changed what a listener heard.
 
 ## Interpretation of app statuses
 
+- **SONIQ OFF**: system-effect objects are released; no processing is active.
 - **API attached**: Android accepted creation/configuration calls. This does not establish audible
   processing.
 - **Session announced**: the source app exposed an audio session. This does not establish successful
