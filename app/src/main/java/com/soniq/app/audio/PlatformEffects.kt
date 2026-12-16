@@ -21,12 +21,22 @@ import kotlin.math.sqrt
  * Applies Android platform AudioEffects to audio sessions that other apps announce
  * (ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION). This is the only legitimate no-root route to
  * other apps' audio. It works only for apps that announce their session, and the device's
- * effect implementation decides whether anything audible happens. "ATTACHED" therefore means
- * "the API accepted it", not "you will hear it" - see the Compatibility screen for measurements.
+ * effect implementation decides whether anything audible happens. API stages are reported
+ * separately from session, signal and device verification in the Compatibility screen.
  */
 class PlatformEffects {
-    enum class Status { ATTACHED, FAILED, UNSUPPORTED }
-    data class Report(val effect: String, val status: Status, val detail: String)
+    enum class Stage {
+        API_AVAILABLE,
+        EFFECT_CREATED,
+        EFFECT_ENABLED,
+        SESSION_ATTACHED,
+        PARAMETERS_APPLIED,
+        AUDIO_CHANGE_VERIFIED,
+        DEVICE_VERIFIED,
+        RESOURCE_RELEASED,
+    }
+    enum class Status { ACCEPTED, FAILED, UNSUPPORTED, NOT_TESTED }
+    data class Report(val effect: String, val stage: Stage, val status: Status, val detail: String)
     data class SessionView(val sessionId: Int, val pkg: String, val reports: List<Report>)
 
     private class Entry(val sessionId: Int, val pkg: String) {
@@ -38,7 +48,15 @@ class PlatformEffects {
         var loud: LoudnessEnhancer? = null
         val hasEffects: Boolean get() = dp != null || eq != null || bass != null || virt != null || loud != null
         fun release() {
-            listOfNotNull<AudioEffect>(dp, eq, bass, virt, loud).forEach { try { it.release() } catch (_: Throwable) {} }
+            listOfNotNull<AudioEffect>(dp, eq, bass, virt, loud).forEach { effect ->
+                try {
+                    effect.release()
+                    reports += Report(effect.javaClass.simpleName, Stage.RESOURCE_RELEASED, Status.ACCEPTED, "Released")
+                } catch (e: Exception) {
+                    reports += Report(effect.javaClass.simpleName, Stage.RESOURCE_RELEASED, Status.FAILED,
+                        "${e.javaClass.simpleName}: ${e.message.orEmpty()}")
+                }
+            }
             dp = null; eq = null; bass = null; virt = null; loud = null
         }
     }
@@ -61,15 +79,14 @@ class PlatformEffects {
         seenPackages.value = seenPackages.value + pkg
         if (sessionId <= 0) return
         if (masterOn) ensureGlobalMix(s)
-        entries.remove(sessionId)?.release()
+        entries.remove(sessionId)?.let(::dispose)
         val e = Entry(sessionId, pkg)
         entries[sessionId] = e
         if (globalMix != null) {
-            e.reports += Report("Global output effect", Status.ATTACHED,
-                "Per-app effect skipped to avoid applying effects twice; audible operation still depends on the device.")
+            e.reports += Report("Global output effect", Stage.SESSION_ATTACHED, Status.NOT_TESTED,
+                "Per-app effects skipped to avoid duplicate processing. Global output audio change is not verified.")
         } else {
-            create(e)
-            apply(e, s, masterOn)
+            if (!activate(e, s, masterOn)) reportInactive(e)
         }
         publish()
     }
@@ -77,26 +94,58 @@ class PlatformEffects {
     @Synchronized
     fun onClose(sessionId: Int, pkg: String) {
         addLog("CLOSE session=$sessionId pkg=$pkg")
-        entries.remove(sessionId)?.release()
+        entries.remove(sessionId)?.let(::dispose)
         publish()
     }
 
     @Synchronized
     fun applyAll(s: Settings, masterOn: Boolean) {
         if (masterOn) ensureGlobalMix(s)
-        globalMix?.let { apply(it, s, masterOn) }
+        globalMix?.let { global ->
+            if (!apply(global, s, masterOn)) {
+                dispose(global)
+                globalMix = null
+                addLog("Global output effect failed while applying settings; ${failureSummary(global)}; falling back to app sessions")
+            }
+        }
         entries.values.forEach { entry ->
             if (globalMix != null) {
-                entry.release()
-                entry.reports.clear()
-                entry.reports += Report("Global output effect", Status.ATTACHED,
-                    "Per-app effect skipped to avoid applying effects twice; audible operation still depends on the device.")
+                dispose(entry)
+                entry.reports.removeAll { it.stage != Stage.RESOURCE_RELEASED || it.status != Status.FAILED }
+                entry.reports += Report("Global output effect", Stage.SESSION_ATTACHED, Status.NOT_TESTED,
+                    "Per-app effects skipped to avoid duplicate processing. Global output audio change is not verified.")
             } else {
-                if (!entry.hasEffects) {
-                    entry.reports.clear()
-                    create(entry)
+                if (entry.hasEffects) {
+                    if (!apply(entry, s, masterOn)) {
+                        dispose(entry)
+                        if (!activate(entry, s, masterOn)) reportInactive(entry)
+                    }
+                } else if (!activate(entry, s, masterOn)) {
+                    reportInactive(entry)
                 }
-                apply(entry, s, masterOn)
+            }
+        }
+        publish()
+    }
+
+    @Synchronized
+    fun onOutputChanged(s: Settings, masterOn: Boolean) {
+        addLog("Output route changed; releasing effects and retrying available paths")
+        val openSessions = entries.values.map { it.sessionId to it.pkg }
+        entries.values.forEach(::dispose)
+        entries.clear()
+        globalMix?.let(::dispose)
+        globalMix = null
+        globalAttempted = false
+        if (masterOn) ensureGlobalMix(s)
+        openSessions.forEach { (sessionId, pkg) ->
+            val entry = Entry(sessionId, pkg)
+            entries[sessionId] = entry
+            if (globalMix != null) {
+                entry.reports += Report("Global output effect", Stage.SESSION_ATTACHED, Status.NOT_TESTED,
+                    "Output mix API accepted effect creation; route-specific audible processing is unverified.")
+            } else if (!activate(entry, s, masterOn)) {
+                reportInactive(entry)
             }
         }
         publish()
@@ -104,9 +153,9 @@ class PlatformEffects {
 
     @Synchronized
     fun releaseAll() {
-        entries.values.forEach { it.release() }
+        entries.values.forEach(::dispose)
         entries.clear()
-        globalMix?.release()
+        globalMix?.let(::dispose)
         globalMix = null
         globalAttempted = false
         publish()
@@ -116,15 +165,13 @@ class PlatformEffects {
         if (globalAttempted || globalMix != null) return
         globalAttempted = true
         val candidate = Entry(0, "Android output mix")
-        create(candidate)
-        if (!candidate.hasEffects) {
-            candidate.release()
-            addLog("Global output effects unavailable; using announced app sessions")
+        if (!activate(candidate, s, true)) {
+            dispose(candidate)
+            addLog("Global output effect did not accept settings; ${failureSummary(candidate)}; using announced app sessions")
             return
         }
         globalMix = candidate
-        apply(candidate, s, true)
-        addLog("Global output effect attached; audible operation is device-dependent")
+        addLog("Global output effect API accepted; audio change remains unverified")
     }
 
     private fun publish() {
@@ -133,15 +180,28 @@ class PlatformEffects {
         sessions.value = listOfNotNull(global) + current
     }
 
+    private fun dispose(e: Entry) {
+        e.release()
+        e.reports.filter { it.stage == Stage.RESOURCE_RELEASED && it.status == Status.FAILED }
+            .forEach { addLog("Failed to release ${it.effect}: ${it.detail}") }
+    }
+
+    private fun failureSummary(e: Entry): String =
+        e.reports.filter { it.status == Status.FAILED }
+            .joinToString("; ") { "${it.effect}/${it.stage}: ${it.detail}" }
+            .ifBlank { "platform rejected the effect without an error detail" }
+
     // ---------------------------------------------------------------- creation
-    private fun create(e: Entry) {
-        if (Build.VERSION.SDK_INT >= 28) createDp(e)
-        else e.reports += Report("Dynamics Processing", Status.UNSUPPORTED, "Needs Android 9+")
+    private fun create(e: Entry, legacyOnly: Boolean = false) {
+        e.reports += Report("Android AudioEffect API", Stage.API_AVAILABLE, Status.ACCEPTED,
+            "AudioEffect APIs are available on API ${Build.VERSION.SDK_INT}; device effect implementations remain OEM-dependent.")
+        if (!legacyOnly && Build.VERSION.SDK_INT >= 28) createDp(e)
+        else if (!legacyOnly) e.reports += Report("Dynamics Processing", Stage.API_AVAILABLE, Status.UNSUPPORTED, "Requires Android 9+")
         attempt(e, "Equalizer (fallback)") { if (e.dp == null) Equalizer(0, e.sessionId).also { e.eq = it } else null }
         attempt(e, "Bass Boost") { BassBoost(0, e.sessionId).also { if (!it.strengthSupported) { it.release(); throw IllegalStateException("strength not supported by this device") } }.also { e.bass = it } }
         attempt(e, "Virtualizer") { Virtualizer(0, e.sessionId).also { if (!it.strengthSupported) { it.release(); throw IllegalStateException("strength not supported by this device") } }.also { e.virt = it } }
         attempt(e, "Loudness Enhancer (fallback)") { if (e.dp == null) LoudnessEnhancer(e.sessionId).also { e.loud = it } else null }
-        e.reports += Report("Reverb / Echo / 8D", Status.UNSUPPORTED,
+        e.reports += Report("Reverb / Echo / 8D", Stage.API_AVAILABLE, Status.UNSUPPORTED,
             "Not available for other apps - Android reverb is an output-mix effect and 8D/echo need custom DSP. Runs in SONIQ's own player only.")
     }
 
@@ -153,19 +213,58 @@ class PlatformEffects {
                 true, P.EQ_BANDS, true, 1, false, 0, true
             ).build()
             e.dp = DynamicsProcessing(0, e.sessionId, cfg)
-            e.reports += Report("Dynamics Processing (EQ, compressor, limiter, gain)", Status.ATTACHED, "created")
-        } catch (t: Throwable) {
-            e.reports += Report("Dynamics Processing (EQ, compressor, limiter, gain)", Status.FAILED, t.message ?: t.javaClass.simpleName)
+            e.reports += Report("Dynamics Processing (EQ, compressor, limiter, gain)", Stage.EFFECT_CREATED, Status.ACCEPTED,
+                "Object created for requested session ${e.sessionId}; attachment and audible effect have no API readback.")
+        } catch (t: Exception) {
+            e.reports += Report("Dynamics Processing (EQ, compressor, limiter, gain)", Stage.EFFECT_CREATED,
+                Status.FAILED, "${t.javaClass.simpleName}: ${t.message.orEmpty()}")
         }
     }
 
     private fun attempt(e: Entry, name: String, block: () -> Any?) {
         try {
             val r = block()
-            if (r != null || name.contains("fallback").not()) e.reports += Report(name, Status.ATTACHED, "created")
-        } catch (t: Throwable) {
-            e.reports += Report(name, Status.FAILED, t.message ?: t.javaClass.simpleName)
+            if (r != null) e.reports += Report(name, Stage.EFFECT_CREATED, Status.ACCEPTED,
+                "Object created for requested session ${e.sessionId}; attachment and audible effect have no API readback.")
+        } catch (t: Exception) {
+            e.reports += Report(name, Stage.EFFECT_CREATED, Status.FAILED, "${t.javaClass.simpleName}: ${t.message.orEmpty()}")
         }
+    }
+
+    private fun activate(e: Entry, s: Settings, masterOn: Boolean): Boolean {
+        val result = activateFirstSupported(
+            candidates = listOf(
+                { create(e); e.takeIf { it.hasEffects } },
+                { create(e, legacyOnly = true); e.takeIf { it.hasEffects } },
+            ),
+            configure = { apply(it, s, masterOn) },
+            release = { dispose(it) },
+        )
+        result.failures.forEach { failure ->
+            val stage = when (failure.stage) {
+                "CREATE" -> Stage.EFFECT_CREATED
+                "RELEASE" -> Stage.RESOURCE_RELEASED
+                else -> Stage.PARAMETERS_APPLIED
+            }
+            e.reports += Report("Audio path ${failure.candidate + 1}", stage, Status.FAILED, failure.detail)
+        }
+        if (!result.active) {
+            addLog("Audio session ${e.sessionId} has no usable effect path: ${failureSummary(e)}")
+            return false
+        }
+
+        e.reports += Report("Audio session ${e.sessionId}", Stage.SESSION_ATTACHED, Status.NOT_TESTED,
+            "Android accepted effect construction with this session id; the framework exposes no attachment readback.")
+        e.reports += Report("Audio change", Stage.AUDIO_CHANGE_VERIFIED, Status.NOT_TESTED,
+            "No loopback or controlled input/output comparison was performed.")
+        e.reports += Report("Device compatibility", Stage.DEVICE_VERIFIED, Status.NOT_TESTED,
+            "No physical-device verification was performed.")
+        return true
+    }
+
+    private fun reportInactive(e: Entry) {
+        e.reports += Report("Processing path", Stage.PARAMETERS_APPLIED, Status.FAILED,
+            "No supported effect path accepted the current settings. Original app audio is not muted or intercepted.")
     }
 
     // ---------------------------------------------------------------- parameter mapping
@@ -189,27 +288,58 @@ class PlatformEffects {
         return g
     }
 
-    private fun apply(e: Entry, s: Settings, masterOn: Boolean) {
+    private fun apply(e: Entry, s: Settings, masterOn: Boolean): Boolean {
         val on = masterOn
+        e.reports.removeAll { it.stage == Stage.EFFECT_ENABLED || it.stage == Stage.PARAMETERS_APPLIED }
         try {
             e.bass?.let {
-                it.setStrength((s[P.BASS_DB] / 15f * 1000f).toInt().coerceIn(0, 1000).toShort())
+                val strength = (s[P.BASS_DB] / 15f * 1000f).toInt().coerceIn(0, 1000).toShort()
+                it.setStrength(strength)
+                if (it.roundedStrength != strength) throw IllegalStateException("Bass Boost strength readback mismatch")
                 it.enabled = on && s.on(P.BASS_ENABLE)
+                val enabled = on && s.on(P.BASS_ENABLE)
+                if (it.enabled != enabled) throw IllegalStateException("Bass Boost enable readback mismatch")
+                reportApplied(e, "Bass Boost", enabled)
             }
             e.virt?.let {
                 val amt = max(if (s.on(P.SURR3D_ENABLE)) s[P.SURR3D_AMOUNT] else 0f, if (s.on(P.VSURR_ENABLE)) s[P.VSURR_AMOUNT] else 0f)
-                it.setStrength((amt * 1000f).toInt().coerceIn(0, 1000).toShort())
+                val strength = (amt * 1000f).toInt().coerceIn(0, 1000).toShort()
+                it.setStrength(strength)
+                if (it.roundedStrength != strength) throw IllegalStateException("Virtualizer strength readback mismatch")
                 it.enabled = on && amt > 0f
+                if (it.enabled != (on && amt > 0f)) throw IllegalStateException("Virtualizer enable readback mismatch")
+                reportApplied(e, "Virtualizer", on && amt > 0f)
             }
             e.loud?.let {
-                it.setTargetGain(if (s.on(P.LOUD_ENABLE)) (s[P.LOUD_GAIN] * 100f).toInt() else 0)
+                val gain = if (s.on(P.LOUD_ENABLE)) (s[P.LOUD_GAIN] * 100f).toInt() else 0
+                it.setTargetGain(gain)
+                if (it.targetGain != gain) throw IllegalStateException("Loudness Enhancer gain readback mismatch")
                 it.enabled = on && s.on(P.LOUD_ENABLE)
+                if (it.enabled != (on && s.on(P.LOUD_ENABLE))) throw IllegalStateException("Loudness Enhancer enable readback mismatch")
+                reportApplied(e, "Loudness Enhancer", on && s.on(P.LOUD_ENABLE))
             }
-            e.eq?.let { applyLegacyEq(it, combined(s, e.bass == null), on) }
-            if (Build.VERSION.SDK_INT >= 28) e.dp?.let { applyDp(it, s, combined(s, e.bass == null), on) }
-        } catch (t: Throwable) {
-            e.reports.add(Report("Apply settings", Status.FAILED, t.message ?: t.javaClass.simpleName))
+            e.eq?.let {
+                applyLegacyEq(it, combined(s, e.bass == null), on)
+                if (it.enabled != on) throw IllegalStateException("Equalizer enable readback mismatch")
+                reportApplied(e, "Equalizer", on)
+            }
+            if (Build.VERSION.SDK_INT >= 28) e.dp?.let {
+                applyDp(it, s, combined(s, e.bass == null), on)
+                if (it.enabled != on) throw IllegalStateException("Dynamics Processing enable readback mismatch")
+                reportApplied(e, "Dynamics Processing", on)
+            }
+            return true
+        } catch (t: Exception) {
+            e.reports.add(Report("Apply settings", Stage.PARAMETERS_APPLIED, Status.FAILED,
+                "${t.javaClass.simpleName}: ${t.message.orEmpty()}"))
+            return false
         }
+    }
+
+    private fun reportApplied(e: Entry, effect: String, enabled: Boolean) {
+        e.reports += Report(effect, Stage.EFFECT_ENABLED, Status.ACCEPTED, "enabled readback=$enabled")
+        e.reports += Report(effect, Stage.PARAMETERS_APPLIED, Status.ACCEPTED,
+            "Parameter setters completed; audible output remains unverified.")
     }
 
     private fun applyLegacyEq(eq: Equalizer, curve: FloatArray, on: Boolean) {
@@ -217,7 +347,9 @@ class PlatformEffects {
         for (b in 0 until eq.numberOfBands) {
             val hz = eq.getCenterFreq(b.toShort()) / 1000f
             val db = interpolate(curve, hz)
-            eq.setBandLevel(b.toShort(), (db * 100f).toInt().coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+            val level = (db * 100f).toInt().coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+            eq.setBandLevel(b.toShort(), level)
+            if (eq.getBandLevel(b.toShort()) != level) throw IllegalStateException("Equalizer band $b readback mismatch")
         }
         eq.enabled = on
     }
@@ -275,11 +407,11 @@ class PlatformEffects {
         val sb = StringBuilder()
         try {
             val eq = Equalizer(1000, 0)
-            sb.append("Equalizer(session 0): created, bands=${eq.numberOfBands}; ")
+            sb.append("EFFECT_CREATED: Equalizer(session 0), bands=${eq.numberOfBands}; ")
             eq.enabled = true
-            sb.append("setEnabled -> ${eq.enabled}; audible effect still needs listening test")
+            sb.append("EFFECT_ENABLED readback=${eq.enabled}; SESSION_ATTACHED is not independently observable; PARAMETERS_APPLIED not tested; AUDIO_CHANGE_VERIFIED and DEVICE_VERIFIED not tested")
             eq.release()
-        } catch (t: Throwable) { sb.append("Equalizer(session 0): ${t.javaClass.simpleName}: ${t.message}") }
+        } catch (t: Throwable) { sb.append("FAILED: Equalizer(session 0): ${t.javaClass.simpleName}: ${t.message}") }
         return sb.toString()
     }
 

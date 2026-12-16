@@ -72,7 +72,7 @@ fun SettingsScreen() {
             Text(
                 when {
                     sessions.any { it.sessionId == 0 } ->
-                        "Android output-mix effect is attached. Whether it changes sound depends on the phone; verify by listening."
+                        "An effect instance was accepted on Android's output mix. Audio processing is NOT verified; test by listening."
                     sessions.isEmpty() -> "No compatible app session is attached right now. Start playback in another app."
                     else -> "Attached app sessions: ${sessions.joinToString { it.pkg }}"
                 },

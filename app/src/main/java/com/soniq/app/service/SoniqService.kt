@@ -114,7 +114,7 @@ class SoniqService : Service() {
 
     private fun buildNotification(): Notification {
         val on = SoniqRuntime.masterOn
-        val sessions = SoniqRuntime.platform.sessions.value.size
+        val sessions = SoniqRuntime.platform.sessions.value.count { it.sessionId > 0 }
         val route = Route.summary(SoniqRuntime.outputs.value)
         val preset = SoniqRuntime.presetName.value ?: "Custom"
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
@@ -123,7 +123,7 @@ class SoniqService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(if (on) "SONIQ is ON - $preset" else "SONIQ is OFF")
-            .setContentText("$route  |  $sessions app session${if (sessions == 1) "" else "s"} attached")
+            .setContentText("$route | $sessions app session${if (sessions == 1) "" else "s"} observed; processing unverified")
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

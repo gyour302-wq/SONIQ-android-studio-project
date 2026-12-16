@@ -8,15 +8,18 @@ as the `SONIQ-apks` artifact.
 
 Turn SONIQ on and start playback in another app. SONIQ listens for Android's audio-effect session
 announcements and first tries to attach platform effects to Android's global output mix (session 0).
-If the device rejects that, SONIQ uses app sessions that are announced. This needs no downloaded
-music, ADB permission, or MediaProjection prompt. Session 0 is deprecated and OEM-dependent:
+If creation or parameter application fails, it releases those objects, tries legacy effects, then
+uses announced app sessions. A detected output-device list change triggers release and retry. This
+needs no downloaded music, ADB permission, or MediaProjection prompt. Session 0 is deprecated and OEM-dependent:
 successful creation does not prove that the effect changes audible output, and a working global
 effect may apply to all device audio, including SONIQ's own player. Android and MIUI also control
 whether each app announces a session. EQ, bass, dynamics and some virtualization may be available;
 custom SONIQ 8D, echo and reverb require audio samples and remain available in SONIQ's own player
 only. This behavior has not been verified on a Redmi Note 9S.
 
-The Compatibility screen's optional playback-capture tests still request MediaProjection consent;
+The Compatibility screen reports `API_AVAILABLE`, `EFFECT_CREATED`, `EFFECT_ENABLED`,
+`SESSION_ATTACHED`, `PARAMETERS_APPLIED`, `AUDIO_CHANGE_VERIFIED`, and `DEVICE_VERIFIED` separately.
+The last two remain unverified until there is signal-comparison/device evidence. Its optional playback-capture tests still request MediaProjection consent;
 those are diagnostics only and are not needed for platform audio effects.
 
 ## Build
@@ -24,6 +27,8 @@ those are diagnostics only and are not needed for platform audio effects.
 Use Android SDK platform 34, Build Tools 34.0.0, CMake 3.22.1, NDK 26.1.10909125 and JDK 17:
 
 ```sh
+tools/run_host_tests.sh
+./gradlew testDebugUnitTest
 ./gradlew assembleDebug assembleRelease
 ```
 
@@ -36,3 +41,6 @@ the same installation. This key is for testing only, not for publishing to an ap
 - Test Spotify, Chrome and SoundCloud; note which apps expose sessions on the phone.
 - Confirm 8D and reverb remain limited to SONIQ's own player where Android does not expose samples.
 - Install a later APK over the existing build and confirm Android accepts the update signature.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md), [COMPATIBILITY.md](COMPATIBILITY.md) and
+[TEST_REPORT.md](TEST_REPORT.md) for implementation boundaries and verification status.

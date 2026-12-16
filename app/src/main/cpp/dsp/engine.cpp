@@ -176,6 +176,9 @@ inline void Engine::processFrame(float& l, float& r) {
 
     // master bypass crossfade against untouched input
     if (master < 1.f) { l = dryL + master * (l - dryL); r = dryR + master * (r - dryR); }
+    // Keep the bypass crossfade safe even when the incoming float stream exceeds full scale.
+    l = std::max(-1.f, std::min(1.f, l));
+    r = std::max(-1.f, std::min(1.f, r));
 }
 
 void Engine::process(float* io, int frames) {

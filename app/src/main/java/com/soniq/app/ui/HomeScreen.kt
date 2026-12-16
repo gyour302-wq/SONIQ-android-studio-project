@@ -137,11 +137,13 @@ fun HomeScreen() {
             StatusRow("SONIQ player", if (pl.playing) "Playing through DSP" else "Idle", if (pl.playing) C.Good else C.Muted)
             StatusRow(
                 "Other apps", when {
-                    sessions.any { it.sessionId == 0 } -> "Global output effect attempted; verify by ear"
+                    sessions.any { it.sessionId == 0 } -> "Output-mix API accepted; audio unverified"
                     sessions.isEmpty() -> "No app has shared an audio session"
-                    else -> "${sessions.size} session(s) with platform effects"
+                    sessions.any { view -> view.reports.any { it.stage == com.soniq.app.audio.PlatformEffects.Stage.PARAMETERS_APPLIED && it.status == com.soniq.app.audio.PlatformEffects.Status.ACCEPTED } } ->
+                        "Platform parameters accepted; audio unverified"
+                    else -> "Sessions observed; no active effect path"
                 },
-                if (sessions.isEmpty()) C.Warn else C.Cyan
+                C.Warn
             )
             Text(
                 "SONIQ can attach Android platform effects to other apps that expose their audio session. Custom DSP effects remain in SONIQ's player. See Settings and Compatibility for status.",

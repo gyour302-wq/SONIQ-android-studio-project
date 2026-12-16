@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and runs the three host-side test suites (no Android SDK needed; needs g++ and a JDK).
-#   1. C++ DSP engine self-test (15 measured checks at 48 kHz and 44.1 kHz)
+#   1. C++ DSP engine self-test (21 measured checks at 48 kHz and 44.1 kHz)
 #   2. C++ offline Studio processor (tempo, pitch, trim, effect render)
 #   3. Kotlin separation logic (segmenting / overlap-add / resampling), if a Gradle install is found
 # Usage: tools/run_host_tests.sh [path-to-gradle-lib-dir, e.g. /opt/gradle/lib]

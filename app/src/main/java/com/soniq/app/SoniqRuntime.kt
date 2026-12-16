@@ -102,6 +102,10 @@ object SoniqRuntime {
     fun onSessionClose(sessionId: Int, pkg: String) = platform.onClose(sessionId, pkg)
 
     fun refreshOutputs() {
-        outputs.value = Route.outputs(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+        val refreshed = Route.outputs(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+        if (outputs.value != refreshed) {
+            outputs.value = refreshed
+            platform.onOutputChanged(settings.value, masterOn)
+        }
     }
 }

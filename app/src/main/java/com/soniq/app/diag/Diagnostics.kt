@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
@@ -155,9 +156,51 @@ object Diagnostics {
             "8D, 3D surround, echo, reverb, bass, treble, vocal, widening, EQ, compression and loudness are each verified by a measurement in the DSP section above (same code as live playback)."))
     }
 
-    private fun accepted(group: String, name: String, block: () -> String) {
-        put(try { DiagItem(group, name, DStatus.PASS, "accepted by platform: ${block()}") }
-        catch (t: Throwable) { DiagItem(group, name, DStatus.FAIL, "${t.javaClass.simpleName}: ${t.message}") })
+    private data class EffectProbe(
+        val enabledReadback: Boolean? = null,
+        val parameterReadback: String = "No parameter write was attempted.",
+        val parametersApplied: Boolean = false,
+    )
+
+    private fun <T : AudioEffect> probeEffect(
+        group: String,
+        name: String,
+        sessionId: Int,
+        create: () -> T,
+        probe: (T) -> EffectProbe,
+    ) {
+        var effect: T? = null
+        try {
+            val created = create()
+            effect = created
+            put(DiagItem(group, "$name - EFFECT_CREATED", DStatus.INFO, "Android accepted effect construction."))
+            put(DiagItem(group, "$name - SESSION_ATTACHED", DStatus.UNTESTED,
+                "Session id $sessionId was passed to the constructor; Android exposes no attachment readback."))
+            val result = probe(created)
+            put(DiagItem(group, "$name - EFFECT_ENABLED",
+                if (result.enabledReadback == null) DStatus.UNTESTED else DStatus.INFO,
+                result.enabledReadback?.let { "enabled readback=$it" } ?: "Enable state was not changed or read in this probe."))
+            put(DiagItem(group, "$name - PARAMETERS_APPLIED",
+                if (result.parametersApplied) DStatus.INFO else DStatus.UNTESTED,
+                result.parameterReadback))
+        } catch (e: Exception) {
+            val detail = "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
+            if (effect == null) {
+                put(DiagItem(group, "$name - EFFECT_CREATED", DStatus.FAIL, detail))
+                put(DiagItem(group, "$name - SESSION_ATTACHED", DStatus.UNTESTED, "Effect creation failed before attachment could be assessed."))
+                put(DiagItem(group, "$name - EFFECT_ENABLED", DStatus.UNTESTED, "Effect creation failed before enable could be assessed."))
+                put(DiagItem(group, "$name - PARAMETERS_APPLIED", DStatus.UNTESTED, "Effect creation failed before parameter application."))
+            } else {
+                put(DiagItem(group, "$name - EFFECT_ENABLED / PARAMETERS_APPLIED", DStatus.FAIL, detail))
+            }
+        } finally {
+            try {
+                effect?.release()
+                if (effect != null) put(DiagItem(group, "$name - RESOURCE_RELEASED", DStatus.INFO, "Probe effect released."))
+            } catch (e: Exception) {
+                put(DiagItem(group, "$name - RESOURCE_RELEASED", DStatus.FAIL, "${e.javaClass.simpleName}: ${e.message.orEmpty()}"))
+            }
+        }
     }
 
     private fun platformProbe(ctx: Context) {
@@ -172,20 +215,46 @@ object Diagnostics {
         } catch (t: Throwable) { null }
         val id = track?.audioSessionId ?: sid
 
+        put(DiagItem(G_PLATFORM, "API_AVAILABLE", DStatus.INFO,
+            "AudioEffect APIs are present for Android API ${Build.VERSION.SDK_INT}; effect implementations and supported controls vary by device."))
         put(DiagItem(G_PLATFORM, "Effects installed on this device", DStatus.INFO,
             PlatformEffects.listInstalledEffects().joinToString("; ").ifBlank { "none reported" }))
-        accepted(G_PLATFORM, "Equalizer") { Equalizer(0, id).let { e -> val s = "${e.numberOfBands} bands, range ${e.bandLevelRange[0]}..${e.bandLevelRange[1]} mB"; e.enabled = true; val en = e.enabled; e.release(); "$s, enabled=$en" } }
-        accepted(G_PLATFORM, "Bass Boost") { BassBoost(0, id).let { b -> val sup = b.strengthSupported; if (sup) b.setStrength(600); val r = if (sup) b.roundedStrength.toInt() else -1; b.release(); "strength supported=$sup, readback=$r" } }
-        accepted(G_PLATFORM, "Virtualizer") { Virtualizer(0, id).let { v -> val sup = v.strengthSupported; if (sup) v.setStrength(600); val r = if (sup) v.roundedStrength.toInt() else -1; v.release(); "strength supported=$sup, readback=$r" } }
-        accepted(G_PLATFORM, "Loudness Enhancer") { LoudnessEnhancer(id).let { l -> l.setTargetGain(600); val r = l.targetGain; l.release(); "target gain readback=$r mB" } }
-        if (Build.VERSION.SDK_INT >= 28)
-            accepted(G_PLATFORM, "Dynamics Processing") { DynamicsProcessing(id).let { d -> d.enabled = true; val en = d.enabled; d.release(); "enabled=$en (EQ, multiband compressor, limiter available)" } }
-        else put(DiagItem(G_PLATFORM, "Dynamics Processing", DStatus.FAIL, "Needs Android 9+"))
-        accepted(G_PLATFORM, "Preset Reverb (output mix only)") { PresetReverb(0, 0).let { r -> r.release(); "global/aux reverb creatable; cannot be attached to other apps' sessions" } }
+        probeEffect(G_PLATFORM, "Equalizer", id, { Equalizer(0, id) }) { e ->
+            e.enabled = true
+            val band = 0.toShort()
+            val current = e.getBandLevel(band)
+            e.setBandLevel(band, current)
+            EffectProbe(e.enabled, "${e.numberOfBands} bands; range ${e.bandLevelRange[0]}..${e.bandLevelRange[1]} mB; band 0 readback=${e.getBandLevel(band)} mB", true)
+        }
+        probeEffect(G_PLATFORM, "Bass Boost", id, { BassBoost(0, id) }) { b ->
+            val supported = b.strengthSupported
+            if (!supported) throw IllegalStateException("strength not supported")
+            b.setStrength(600)
+            EffectProbe(parameterReadback = "strength supported=$supported, readback=${b.roundedStrength}", parametersApplied = true)
+        }
+        probeEffect(G_PLATFORM, "Virtualizer", id, { Virtualizer(0, id) }) { v ->
+            val supported = v.strengthSupported
+            if (!supported) throw IllegalStateException("strength not supported")
+            v.setStrength(600)
+            EffectProbe(parameterReadback = "strength supported=$supported, readback=${v.roundedStrength}", parametersApplied = true)
+        }
+        probeEffect(G_PLATFORM, "Loudness Enhancer", id, { LoudnessEnhancer(id) }) { l ->
+            l.setTargetGain(600)
+            EffectProbe(parameterReadback = "target gain readback=${l.targetGain} mB", parametersApplied = true)
+        }
+        if (Build.VERSION.SDK_INT >= 28) probeEffect(G_PLATFORM, "Dynamics Processing", id, { DynamicsProcessing(id) }) { d ->
+            d.enabled = true
+            EffectProbe(d.enabled, "Dynamics Processing enabled readback=${d.enabled}; parameter DSP output not measured.")
+        } else put(DiagItem(G_PLATFORM, "Dynamics Processing - API_AVAILABLE", DStatus.UNTESTED, "Requires Android 9+"))
+        probeEffect(G_PLATFORM, "Preset Reverb (output mix only)", 0, { PresetReverb(0, 0) }) {
+            EffectProbe(parameterReadback = "Session 0 object created; no audio output measurement.")
+        }
         put(DiagItem(G_PLATFORM, "Global session 0", DStatus.INFO, SoniqRuntime.platform.probeGlobalSession() +
             ". Deprecated since Android 9; 'accepted' does not mean audible - most ROMs ignore it."))
-        put(DiagItem(G_PLATFORM, "Do these actually change sound?", DStatus.UNTESTED,
-            "Acceptance only proves the API call worked. Run 'Capture tests' below to measure whether effects change the signal."))
+        put(DiagItem(G_PLATFORM, "AUDIO_CHANGE_VERIFIED", DStatus.UNTESTED,
+            "No controlled loopback comparison was performed. API creation and parameter readback do not prove an audio change."))
+        put(DiagItem(G_PLATFORM, "DEVICE_VERIFIED", DStatus.UNTESTED,
+            "This probe does not verify audible results on this physical output route."))
         track?.release()
     }
 
@@ -198,7 +267,7 @@ object Diagnostics {
             put(
                 when {
                     !installed -> DiagItem(G_APPS, title, DStatus.UNTESTED, "${a.label} is not installed on this device.")
-                    a.pkg in seen -> DiagItem(G_APPS, title, DStatus.PASS, "${a.label} announced its audio session: SONIQ can attach platform effects to it (EQ/compressor/bass/virtualizer/loudness). Custom 8D/echo/reverb are not possible on it.")
+                    a.pkg in seen -> DiagItem(G_APPS, title, DStatus.INFO, "${a.label} announced its audio session. This only confirms Android exposed a session; effect attachment and audible processing are not verified. Custom 8D/echo/reverb are not available on another app's samples.")
                     else -> DiagItem(G_APPS, title, DStatus.UNTESTED, "${a.label} has not announced an audio session. Turn SONIQ on, start playback in ${a.label}, then run again. If it never announces, platform effects cannot reach it.")
                 }
             )

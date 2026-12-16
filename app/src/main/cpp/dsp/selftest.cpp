@@ -48,6 +48,26 @@ double rms(const Buf& b, int ch, int from, int to) {
 }
 double db(double x) { return 20.0 * std::log10(std::max(x, 1e-12)); }
 
+double thd(const Buf& b, double fs, double freq, int from, int to) {
+    auto amplitude = [&](int harmonic) {
+        double re = 0.0, im = 0.0;
+        const double w = kTwoPi * freq * harmonic / fs;
+        for (int i = from; i < to; ++i) {
+            const double x = b.d[2 * i];
+            re += x * std::cos(w * i);
+            im -= x * std::sin(w * i);
+        }
+        return 2.0 * std::hypot(re, im) / std::max(1, to - from);
+    };
+    const double fundamental = amplitude(1);
+    double harmonics = 0.0;
+    for (int h = 2; h <= 10; ++h) {
+        const double a = amplitude(h);
+        harmonics += a * a;
+    }
+    return std::sqrt(harmonics) / std::max(fundamental, 1e-12);
+}
+
 // Gain in dB of a sine through the engine, measured on the last half second.
 double measureGain(double fs, double freq, void (*cfg)(Engine&), double amp = 0.1) {
     Engine e;
@@ -83,18 +103,32 @@ std::vector<TestResult> runDspSelfTests(double fs) {
             e.setParam(P_EQ_ENABLE, 1); e.setParam(P_EQ_BAND0 + 5, 12.f); });
         add("Equalizer (10-band)", std::fabs(g1k - 12.0) < 0.7 && std::fabs(g100) < 1.0,
             fmt("1 kHz %+.2f dB (target +12), 100 Hz %+.2f dB (target 0)", g1k, g100));
+        double g1kMin = measureGain(fs, 1000, [](Engine& e) {
+            e.setParam(P_EQ_ENABLE, 1); e.setParam(P_EQ_BAND0 + 5, -12.f); });
+        add("Equalizer minimum gain", std::fabs(g1kMin + 12.0) < 0.7,
+            fmt("1 kHz %+.2f dB (target -12)", g1kMin));
     }
     // 3. Bass boost
     {
         auto cfg = [](Engine& e) { e.setParam(P_BASS_ENABLE, 1); e.setParam(P_BASS_DB, 12.f); e.setParam(P_BASS_FREQ, 100.f); };
         double g40 = measureGain(fs, 40, cfg), g4k = measureGain(fs, 4000, cfg);
         add("Bass boost", g40 > 9.0 && std::fabs(g4k) < 0.5, fmt("40 Hz %+.2f dB, 4 kHz %+.2f dB", g40, g4k));
+        double minFreq = measureGain(fs, 40, [](Engine& e) {
+            e.setParam(P_BASS_ENABLE, 1); e.setParam(P_BASS_DB, 12.f); e.setParam(P_BASS_FREQ, 40.f); });
+        double maxFreq = measureGain(fs, 200, [](Engine& e) {
+            e.setParam(P_BASS_ENABLE, 1); e.setParam(P_BASS_DB, 12.f); e.setParam(P_BASS_FREQ, 200.f); });
+        add("Bass frequency endpoints", minFreq > 3.0 && maxFreq > 3.0,
+            fmt("40 Hz setting response %.2f dB; 200 Hz setting response %.2f dB", minFreq, maxFreq));
     }
     // 4. Treble
     {
         auto cfg = [](Engine& e) { e.setParam(P_TREBLE_ENABLE, 1); e.setParam(P_TREBLE_DB, 9.f); };
         double g12k = measureGain(fs, 12000, cfg), g200 = measureGain(fs, 200, cfg);
         add("Treble enhancement", g12k > 7.0 && std::fabs(g200) < 0.5, fmt("12 kHz %+.2f dB, 200 Hz %+.2f dB", g12k, g200));
+        double maxTreble = measureGain(fs, 12000, [](Engine& e) {
+            e.setParam(P_TREBLE_ENABLE, 1); e.setParam(P_TREBLE_DB, 12.f); });
+        add("Treble maximum setting", maxTreble > 9.0,
+            fmt("12 kHz %+.2f dB (12 dB requested)", maxTreble));
     }
     // 5. Vocal enhancement
     {
@@ -123,7 +157,14 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         add("Loudness enhancement + limiter", std::fabs(g - 6.0) < 0.6 && pk <= 1.0001,
             fmt("gain %+.2f dB (target +6), peak with +12 dB on 0.95 input = %.3f (<=1.0)", g, pk));
     }
-    // 8. Stereo widening
+    // 8. Preamp endpoints
+    {
+        double maxGain = measureGain(fs, 1000, [](Engine& e) { e.setParam(P_OUTPUT_GAIN_DB, 6.f); }, 0.1);
+        double minGain = measureGain(fs, 1000, [](Engine& e) { e.setParam(P_OUTPUT_GAIN_DB, -24.f); }, 0.5);
+        add("Preamp endpoints", std::fabs(maxGain - 6.0) < 0.6 && std::fabs(minGain + 24.0) < 0.6,
+            fmt("maximum %+.2f dB (target +6), minimum %+.2f dB (target -24)", maxGain, minGain));
+    }
+    // 9. Stereo widening
     {
         Engine e; e.prepare(fs);
         e.setParam(P_WIDEN_ENABLE, 1); e.setParam(P_WIDEN_AMOUNT, 0.f);
@@ -141,7 +182,7 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         add("Stereo widening", dLR < 1e-3 && sideOut > sideIn * 1.5,
             fmt("amount 0 -> L-R rms diff %.4f (mono); amount 2 -> side x%.2f", dLR, sideOut / sideIn));
     }
-    // 9. 3D surround crossfeed
+    // 10. 3D surround crossfeed
     {
         Engine e; e.prepare(fs);
         e.setParam(P_SURR3D_ENABLE, 1); e.setParam(P_SURR3D_AMOUNT, 1.f);
@@ -151,7 +192,7 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         double r = rms(b, 1, n / 2, n);
         add("3D surround (crossfeed + ITD)", r > 0.03, fmt("hard-left input -> right ear rms %.3f", r));
     }
-    // 10. Virtual surround
+    // 11. Virtual surround
     {
         Engine e; e.prepare(fs);
         e.setParam(P_VSURR_ENABLE, 1); e.setParam(P_VSURR_AMOUNT, 1.f);
@@ -162,7 +203,7 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         double dr = rms(b, 1, n / 2, n);
         add("Virtual surround", dr > 0.02, fmt("hard-left input -> opposite channel rms %.3f", dr));
     }
-    // 11. 8D rotation: L/R level must swing both ways over one rotation
+    // 12. 8D rotation: L/R level must swing both ways over one rotation
     {
         Engine e; e.prepare(fs);
         e.setParam(P_E8D_ENABLE, 1); e.setParam(P_E8D_INTENSITY, 1.f); e.setParam(P_E8D_PERIOD_S, 2.f);
@@ -184,7 +225,7 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         add("8D rotation", mx > 6.0 && mn < -6.0 && err < 1e-3,
             fmt("L/R swing %+.1f dB .. %+.1f dB over rotation; intensity 0 error %.1e", mn, mx, err));
     }
-    // 12. Echo
+    // 13. Echo
     {
         Engine e; e.prepare(fs);
         e.setParam(P_ECHO_ENABLE, 1); e.setParam(P_ECHO_DELAY_MS, 100.f); e.setParam(P_ECHO_FEEDBACK, 0.5f);
@@ -201,7 +242,7 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         add("Echo", std::fabs(echo1 - 0.5) < 0.02 && r2 > 0.01,
             fmt("1st echo at +100 ms = %.3f (expected 0.5); 2nd echo energy on opposite channel %.3f", echo1, r2));
     }
-    // 13. Reverb tail
+    // 14. Reverb tail
     {
         Engine e; e.prepare(fs);
         e.setParam(P_REVERB_ENABLE, 1); e.setParam(P_REVERB_ROOM, 0.8f); e.setParam(P_REVERB_MIX, 0.6f);
@@ -213,8 +254,40 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         double early = seg(0.3, 0.8), late = seg(2.0, 3.0);
         add("Reverb", early > 1e-4 && late < early && late > 0,
             fmt("tail rms 0.3-0.8 s: %.5f, 2-3 s: %.5f (decaying)", early, late));
+        Engine minRoom; minRoom.prepare(fs);
+        minRoom.setParam(P_REVERB_ENABLE, 1); minRoom.setParam(P_REVERB_ROOM, 0.f);
+        minRoom.setParam(P_REVERB_DAMP, 0.f); minRoom.setParam(P_REVERB_MIX, 1.f);
+        Buf impulse; impulse.d.assign(2 * static_cast<size_t>(fs), 0.f);
+        impulse.d[2 * static_cast<int>(fs * 0.1)] = 0.5f;
+        Buf minimum = impulse;
+        run(minRoom, minimum);
+        Engine maxRoom; maxRoom.prepare(fs);
+        maxRoom.setParam(P_REVERB_ENABLE, 1); maxRoom.setParam(P_REVERB_ROOM, 1.f);
+        maxRoom.setParam(P_REVERB_DAMP, 1.f); maxRoom.setParam(P_REVERB_MIX, 1.f);
+        Buf maximum = impulse;
+        run(maxRoom, maximum);
+        const double minRms = rms(minimum, 0, 0, minimum.frames());
+        const double maxRms = rms(maximum, 0, 0, maximum.frames());
+        add("Reverb endpoint settings",
+            std::isfinite(minRms) && std::isfinite(maxRms) && std::fabs(maxRms - minRms) > 1e-5,
+            fmt("room 0 output RMS %.5f; room 1 output RMS %.5f", minRms, maxRms));
     }
-    // 14. Stability under abuse
+    // 15. Distortion under safe and limiting levels
+    {
+        Engine e; e.prepare(fs);
+        Buf clean = sine(fs, 1000, 0.5, 0.5, 1.0);
+        run(e, clean);
+        const int from = static_cast<int>(fs * 0.5);
+        const double cleanThd = thd(clean, fs, 1000, from, clean.frames());
+        Engine limited; limited.prepare(fs);
+        Buf hot = sine(fs, 1000, 1.5, 1.5, 1.0);
+        run(limited, hot);
+        double peak = 0.0;
+        for (float v : hot.d) peak = std::max(peak, static_cast<double>(std::fabs(v)));
+        add("Distortion and limiter safety", cleanThd < 0.002 && peak <= 1.0001,
+            fmt("bypass THD %.5f; limited peak %.4f", cleanThd, peak));
+    }
+    // 16. Stability under abuse
     {
         Engine e; e.prepare(fs);
         for (int i = 0; i < P_COUNT; i++) e.setParam(i, 1.f);
@@ -234,7 +307,7 @@ std::vector<TestResult> runDspSelfTests(double fs) {
         for (float v : b.d) { if (!std::isfinite(v)) finite = false; pk = std::max(pk, (double)std::fabs(v)); }
         add("Stability (all effects at extremes, 6 s noise)", finite && pk <= 1.0001, fmt("finite=%.0f, peak %.3f", finite ? 1 : 0, pk));
     }
-    // 15. CPU cost
+    // 17. CPU cost
     {
         Engine e; e.prepare(fs);
         e.setAnalyzerEnabled(true);

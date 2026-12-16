@@ -124,8 +124,19 @@ fun CompatScreen() {
             sessions.forEach { sv ->
                 Text("${sv.pkg}  (session ${sv.sessionId})", style = MaterialTheme.typography.titleMedium)
                 sv.reports.forEach { r ->
-                    val col = when (r.status) { com.soniq.app.audio.PlatformEffects.Status.ATTACHED -> C.Good; com.soniq.app.audio.PlatformEffects.Status.FAILED -> C.Bad; else -> C.Muted }
-                    Text("${r.status.name.lowercase()}: ${r.effect} - ${r.detail}", style = MaterialTheme.typography.bodySmall, color = col, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
+                    val col = when (r.status) {
+                        com.soniq.app.audio.PlatformEffects.Status.ACCEPTED -> C.Warn
+                        com.soniq.app.audio.PlatformEffects.Status.FAILED -> C.Bad
+                        com.soniq.app.audio.PlatformEffects.Status.UNSUPPORTED -> C.Muted
+                        com.soniq.app.audio.PlatformEffects.Status.NOT_TESTED -> C.Warn
+                    }
+                    val statusLabel = when (r.status) {
+                        com.soniq.app.audio.PlatformEffects.Status.ACCEPTED -> "API ACCEPTED"
+                        com.soniq.app.audio.PlatformEffects.Status.FAILED -> "FAILED"
+                        com.soniq.app.audio.PlatformEffects.Status.UNSUPPORTED -> "UNSUPPORTED"
+                        com.soniq.app.audio.PlatformEffects.Status.NOT_TESTED -> "NOT TESTED"
+                    }
+                    Text("${r.stage.name}: $statusLabel: ${r.effect} - ${r.detail}", style = MaterialTheme.typography.bodySmall, color = col, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
                 }
                 Spacer(Modifier.height(8.dp))
             }

@@ -73,6 +73,7 @@ android {
 
 dependencies {
     implementation(project(":separation"))
+    testImplementation(libs.junit)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime)

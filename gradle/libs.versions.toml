@@ -10,6 +10,7 @@ coroutines = "1.8.1"
 oboe = "1.9.0"
 onnxruntime = "1.19.2"
 media = "1.7.0"
+junit = "4.13.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -27,6 +28,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 oboe = { module = "com.google.oboe:oboe", version.ref = "oboe" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 androidx-media = { module = "androidx.media:media", version.ref = "media" }
+junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

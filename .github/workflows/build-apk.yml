@@ -16,6 +16,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -32,6 +35,15 @@ jobs:
       - name: Install Android build tools
         run: |
           sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
+
+      - name: Validate Gradle configuration
+        run: ./gradlew --no-daemon help
+
+      - name: Run native and offline DSP tests
+        run: tools/run_host_tests.sh
+
+      - name: Run Android unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Build debug and release APKs
         run: ./gradlew --no-daemon assembleDebug assembleRelease
