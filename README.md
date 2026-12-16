@@ -7,11 +7,14 @@ as the `SONIQ-apks` artifact.
 ## Effects for other apps
 
 Turn SONIQ on and start playback in another app. SONIQ listens for Android's audio-effect session
-announcements and attaches platform effects to apps that expose a session. This needs no downloaded
-music, ADB permission, or MediaProjection prompt. Android and MIUI control whether each app
-announces a session and whether the effect is audible. EQ, bass, dynamics and some virtualization
-may be available; custom SONIQ 8D, echo and reverb require audio samples and remain available in
-SONIQ's own player only. This behavior has not been verified on a Redmi Note 9S.
+announcements and first tries to attach platform effects to Android's global output mix (session 0).
+If the device rejects that, SONIQ uses app sessions that are announced. This needs no downloaded
+music, ADB permission, or MediaProjection prompt. Session 0 is deprecated and OEM-dependent:
+successful creation does not prove that the effect changes audible output, and a working global
+effect may apply to all device audio, including SONIQ's own player. Android and MIUI also control
+whether each app announces a session. EQ, bass, dynamics and some virtualization may be available;
+custom SONIQ 8D, echo and reverb require audio samples and remain available in SONIQ's own player
+only. This behavior has not been verified on a Redmi Note 9S.
 
 The Compatibility screen's optional playback-capture tests still request MediaProjection consent;
 those are diagnostics only and are not needed for platform audio effects.
@@ -28,6 +31,7 @@ Debug and release variants use the fixed repository debug keystore so successive
 the same installation. This key is for testing only, not for publishing to an app store.
 
 - Turn SONIQ on, start audio in supported music apps and confirm their sessions appear in Settings.
+- Check whether the Android output-mix effect changes sound; a successful API attach is not proof.
 - Change EQ and bass while music plays and confirm the settings apply live.
 - Test Spotify, Chrome and SoundCloud; note which apps expose sessions on the phone.
 - Confirm 8D and reverb remain limited to SONIQ's own player where Android does not expose samples.

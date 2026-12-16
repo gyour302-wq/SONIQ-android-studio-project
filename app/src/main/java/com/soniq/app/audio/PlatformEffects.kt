@@ -36,6 +36,7 @@ class PlatformEffects {
         var bass: BassBoost? = null
         var virt: Virtualizer? = null
         var loud: LoudnessEnhancer? = null
+        val hasEffects: Boolean get() = dp != null || eq != null || bass != null || virt != null || loud != null
         fun release() {
             listOfNotNull<AudioEffect>(dp, eq, bass, virt, loud).forEach { try { it.release() } catch (_: Throwable) {} }
             dp = null; eq = null; bass = null; virt = null; loud = null
@@ -43,6 +44,8 @@ class PlatformEffects {
     }
 
     private val entries = LinkedHashMap<Int, Entry>()
+    private var globalMix: Entry? = null
+    private var globalAttempted = false
     val sessions = MutableStateFlow<List<SessionView>>(emptyList())
     val log = MutableStateFlow<List<String>>(emptyList())
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -57,11 +60,17 @@ class PlatformEffects {
         addLog("OPEN session=$sessionId pkg=$pkg")
         seenPackages.value = seenPackages.value + pkg
         if (sessionId <= 0) return
+        if (masterOn) ensureGlobalMix(s)
         entries.remove(sessionId)?.release()
         val e = Entry(sessionId, pkg)
         entries[sessionId] = e
-        create(e)
-        apply(e, s, masterOn)
+        if (globalMix != null) {
+            e.reports += Report("Global output effect", Status.ATTACHED,
+                "Per-app effect skipped to avoid applying effects twice; audible operation still depends on the device.")
+        } else {
+            create(e)
+            apply(e, s, masterOn)
+        }
         publish()
     }
 
@@ -74,15 +83,54 @@ class PlatformEffects {
 
     @Synchronized
     fun applyAll(s: Settings, masterOn: Boolean) {
-        entries.values.forEach { apply(it, s, masterOn) }
+        if (masterOn) ensureGlobalMix(s)
+        globalMix?.let { apply(it, s, masterOn) }
+        entries.values.forEach { entry ->
+            if (globalMix != null) {
+                entry.release()
+                entry.reports.clear()
+                entry.reports += Report("Global output effect", Status.ATTACHED,
+                    "Per-app effect skipped to avoid applying effects twice; audible operation still depends on the device.")
+            } else {
+                if (!entry.hasEffects) {
+                    entry.reports.clear()
+                    create(entry)
+                }
+                apply(entry, s, masterOn)
+            }
+        }
         publish()
     }
 
     @Synchronized
-    fun releaseAll() { entries.values.forEach { it.release() }; entries.clear(); publish() }
+    fun releaseAll() {
+        entries.values.forEach { it.release() }
+        entries.clear()
+        globalMix?.release()
+        globalMix = null
+        globalAttempted = false
+        publish()
+    }
+
+    private fun ensureGlobalMix(s: Settings) {
+        if (globalAttempted || globalMix != null) return
+        globalAttempted = true
+        val candidate = Entry(0, "Android output mix")
+        create(candidate)
+        if (!candidate.hasEffects) {
+            candidate.release()
+            addLog("Global output effects unavailable; using announced app sessions")
+            return
+        }
+        globalMix = candidate
+        apply(candidate, s, true)
+        addLog("Global output effect attached; audible operation is device-dependent")
+    }
 
     private fun publish() {
-        sessions.value = entries.values.map { SessionView(it.sessionId, it.pkg, it.reports.toList()) }
+        val current = entries.values.map { SessionView(it.sessionId, it.pkg, it.reports.toList()) }
+        val global = globalMix?.let { SessionView(it.sessionId, it.pkg, it.reports.toList()) }
+        sessions.value = listOfNotNull(global) + current
     }
 
     // ---------------------------------------------------------------- creation
@@ -229,7 +277,7 @@ class PlatformEffects {
             val eq = Equalizer(1000, 0)
             sb.append("Equalizer(session 0): created, bands=${eq.numberOfBands}; ")
             eq.enabled = true
-            sb.append("setEnabled -> ${eq.enabled}")
+            sb.append("setEnabled -> ${eq.enabled}; audible effect still needs listening test")
             eq.release()
         } catch (t: Throwable) { sb.append("Equalizer(session 0): ${t.javaClass.simpleName}: ${t.message}") }
         return sb.toString()

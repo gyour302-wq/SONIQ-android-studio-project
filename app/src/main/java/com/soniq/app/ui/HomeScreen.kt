@@ -136,8 +136,12 @@ fun HomeScreen() {
             StatusRow("Foreground service", if (svc) "Running" else "Stopped", if (svc) C.Good else C.Muted)
             StatusRow("SONIQ player", if (pl.playing) "Playing through DSP" else "Idle", if (pl.playing) C.Good else C.Muted)
             StatusRow(
-                "Other apps", if (sessions.isEmpty()) "No app has shared an audio session" else "${sessions.size} session(s) with platform effects",
-                if (sessions.isEmpty()) C.Warn else C.Good
+                "Other apps", when {
+                    sessions.any { it.sessionId == 0 } -> "Global output effect attempted; verify by ear"
+                    sessions.isEmpty() -> "No app has shared an audio session"
+                    else -> "${sessions.size} session(s) with platform effects"
+                },
+                if (sessions.isEmpty()) C.Warn else C.Cyan
             )
             Text(
                 "SONIQ can attach Android platform effects to other apps that expose their audio session. Custom DSP effects remain in SONIQ's player. See Settings and Compatibility for status.",

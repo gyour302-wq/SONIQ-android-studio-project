@@ -44,6 +44,7 @@ object SoniqRuntime {
         presetName.value = prefs.loadPresetName()
         customPresets.value = prefs.loadCustomPresets()
         engine.applyAll(s)
+        platform.applyAll(s, s.on(P.MASTER))
         outputs.value = Route.outputs(application.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
     }
 

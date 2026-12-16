@@ -70,14 +70,18 @@ fun SettingsScreen() {
                 style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 8.dp)
             )
             Text(
-                if (sessions.isEmpty()) "No compatible app session is attached right now. Start playback in another app."
-                else "Attached app sessions: ${sessions.joinToString { it.pkg }}",
+                when {
+                    sessions.any { it.sessionId == 0 } ->
+                        "Android output-mix effect is attached. Whether it changes sound depends on the phone; verify by listening."
+                    sessions.isEmpty() -> "No compatible app session is attached right now. Start playback in another app."
+                    else -> "Attached app sessions: ${sessions.joinToString { it.pkg }}"
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (sessions.isEmpty()) C.Warn else C.Good,
+                color = if (sessions.isNotEmpty()) C.Warn else C.Muted,
                 modifier = Modifier.padding(top = 8.dp)
             )
             Text(
-                "Android and MIUI decide which apps expose sessions and whether effects are audible. Custom 8D, echo and reverb require processing the audio samples, so they remain available in SONIQ's own player only.",
+                "SONIQ tries Android's global output effect when enabled, which may affect all device audio and may be ignored by MIUI. If unavailable, it uses app sessions that are announced. Custom 8D, echo and reverb remain in SONIQ's own player only.",
                 style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 6.dp)
             )
             }
