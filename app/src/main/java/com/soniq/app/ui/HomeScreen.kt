@@ -87,7 +87,7 @@ fun HomeScreen() {
             NeonSlider("Reverb", s[P.REVERB_MIX], 0f..1f, { "${(it * 100).toInt()}%" }, {
                 SoniqRuntime.set(P.REVERB_MIX, it); SoniqRuntime.set(P.REVERB_ENABLE, if (it > 0.01f) 1f else 0f)
             })
-            Text("8D and reverb run in SONIQ's player and in system-wide mode for apps Android allows SONIQ to capture. Bass can also reach compatible app sessions through Android effects.", style = MaterialTheme.typography.bodySmall, color = C.Muted)
+            Text("8D and reverb run in SONIQ's player only. EQ, bass and selected spatial effects can attach to other apps when Android exposes their audio session.", style = MaterialTheme.typography.bodySmall, color = C.Muted)
         }
 
         SectionTitle("Quick presets")
@@ -140,7 +140,7 @@ fun HomeScreen() {
                 if (sessions.isEmpty()) C.Warn else C.Good
             )
             Text(
-                "Other apps can use platform effects or the consent-based system-wide mode when their playback can be captured. Protected audio stays original. See Settings and Compatibility for status.",
+                "SONIQ can attach Android platform effects to other apps that expose their audio session. Custom DSP effects remain in SONIQ's player. See Settings and Compatibility for status.",
                 style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 6.dp)
             )
         }

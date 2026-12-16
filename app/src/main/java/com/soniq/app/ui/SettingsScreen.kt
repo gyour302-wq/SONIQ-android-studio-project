@@ -27,111 +27,60 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.soniq.app.SoniqRuntime
 import com.soniq.app.audio.P
 import com.soniq.app.service.SoniqService
-import com.soniq.app.service.SystemWideService
 
 @Composable
 fun SettingsScreen() {
     val ctx = LocalContext.current
     val s by SoniqRuntime.settings.collectAsState()
     val svc by SoniqRuntime.serviceRunning.collectAsState()
-    val wideRunning by SystemWideService.running.collectAsState()
-    val wideState by SystemWideService.state.collectAsState()
-    val sources by SystemWideService.sources.collectAsState()
+    val sessions by SoniqRuntime.platform.sessions.collectAsState()
     val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     val exempt = pm.isIgnoringBatteryOptimizations(ctx.packageName)
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    var showDumpSetup by remember { mutableStateOf(false) }
-    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
-            SystemWideService.start(ctx, result.resultCode, result.data!!)
-        }
-    }
-    val requestProjection = {
-        val manager = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
-        projectionLauncher.launch(manager.createScreenCaptureIntent())
-    }
-    val recordAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) requestProjection()
-    }
-    val dumpGranted = androidx.core.content.ContextCompat.checkSelfPermission(ctx, "android.permission.DUMP") ==
-        android.content.pm.PackageManager.PERMISSION_GRANTED
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp))
 
-        SectionTitle("System-wide mode")
+        SectionTitle("Effects for other apps")
         GlassCard {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Process audio from other apps", style = MaterialTheme.typography.titleMedium)
+                    Text("Android audio effects", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (wideRunning) "Running with Android audio-capture consent" else "Off",
+                        if (SoniqRuntime.masterOn) "SONIQ is enabled" else "Turn SONIQ on to attach effects",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (wideRunning) C.Good else C.Muted
+                        color = if (SoniqRuntime.masterOn) C.Good else C.Muted
                     )
                 }
                 Switch(
-                    checked = wideRunning,
+                    checked = SoniqRuntime.masterOn,
                     onCheckedChange = { enabled ->
-                        if (!enabled) {
-                            SystemWideService.stop(ctx)
-                        } else if (!dumpGranted) {
-                            showDumpSetup = true
-                        } else if (androidx.core.content.ContextCompat.checkSelfPermission(
-                                ctx, Manifest.permission.RECORD_AUDIO
-                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                        ) {
-                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else {
-                            requestProjection()
-                        }
+                        SoniqRuntime.setMaster(enabled)
                     }
                 )
             }
             Text(
-                "SONIQ captures only audio that Android allows, processes it with the current DSP settings, and attempts to mute only sessions that produced captured audio. Protected or silent sessions are left audible and are not replayed.",
+                "No downloaded songs, ADB, or capture prompt needed. Turn SONIQ on, then play music in another app. SONIQ automatically attaches Android's EQ, bass, dynamics and virtualizer effects when that app announces its audio session.",
                 style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 8.dp)
             )
-            Text(wideState, style = MaterialTheme.typography.bodyMedium, color = C.Cyan, modifier = Modifier.padding(top = 8.dp))
-            sources.forEach { (name, status) ->
-                Text("$name: $status", style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 6.dp))
+            Text(
+                if (sessions.isEmpty()) "No compatible app session is attached right now. Start playback in another app."
+                else "Attached app sessions: ${sessions.joinToString { it.pkg }}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (sessions.isEmpty()) C.Warn else C.Good,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(
+                "Android and MIUI decide which apps expose sessions and whether effects are audible. Custom 8D, echo and reverb require processing the audio samples, so they remain available in SONIQ's own player only.",
+                style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 6.dp)
+            )
             }
-            if (showDumpSetup || !dumpGranted) {
-                Text(
-                    "إعداد مطلوب قبل التشغيل:\n١) فعّل تصحيح USB على الهاتف، وصّله بهذا الكمبيوتر ووافق على رسالة السماح.\n٢) نفّذ الأمر التالي من الكمبيوتر:\n",
-                    style = MaterialTheme.typography.bodyMedium, color = C.Warn, modifier = Modifier.padding(top = 12.dp)
-                )
-                Text(
-                    "adb shell pm grant com.soniq.app android.permission.DUMP",
-                    style = MaterialTheme.typography.bodySmall, color = C.Cyan
-                )
-                Text(
-                    "أغلق SONIQ وافتحه ثم فعّل الوضع ووافق على نافذة Android لمشاركة الصوت. إذن DUMP مطلوب لقراءة معرفات جلسات التشغيل. التطبيقات التي تمنع الالتقاط ستظل مسموعة كما هي، بلا معالجة أو كتم.",
-                    style = MaterialTheme.typography.bodySmall, color = C.Muted, modifier = Modifier.padding(top = 6.dp)
-                )
-                OutlinedButton(
-                    onClick = {
-                        val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(
-                            android.content.ClipData.newPlainText(
-                                "SONIQ DUMP grant",
-                                "adb shell pm grant com.soniq.app android.permission.DUMP"
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                ) { Text("نسخ أمر ADB") }
-            }
-        }
 
         SectionTitle("Output")
         GlassCard {
@@ -182,10 +131,10 @@ fun SettingsScreen() {
         SectionTitle("What SONIQ can and cannot do")
         GlassCard {
             Text(
-                "SONIQ is an ordinary Android app without root. System-wide mode uses Android's user-approved playback capture; it is not a universal audio hook.\n\n" +
+                "SONIQ is an ordinary Android app without root. Android's audio-effect session contract is the no-capture way to affect other apps.\n\n" +
                     "- In SONIQ's own player: every effect is real DSP on the audio samples.\n" +
                     "- Other apps: only Android platform effects (equalizer, bass boost, virtualizer, loudness, dynamics), and only when that app shares its audio session. MIUI and the app decide whether this works.\n" +
-                    "- System-wide mode can run SONIQ's DSP only for audio Android exposes to AudioPlaybackCapture. Apps that block capture stay audible and unprocessed. DUMP plus a session mute effect is required to suppress the original; Android/MIUI may reject or ignore that effect, so duplicate-free playback must be verified on your device.\n\n" +
+                    "- Custom 8D, echo and reverb need SONIQ to receive and process audio samples. Android does not provide a normal app with a universal no-root audio hook, so these effects apply only to SONIQ's own player.\n\n" +
                     "The Compatibility screen measures supported behaviors; enabling a service does not prove a device effect is audible.",
                 style = MaterialTheme.typography.bodyMedium
             )
