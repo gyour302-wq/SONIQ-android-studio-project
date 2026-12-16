@@ -4,22 +4,27 @@
 
 | Area | Status | Evidence |
 |---|---|---|
-| Source audit | Partial | Reviewed Android app configuration, platform effect/session handling, native DSP, diagnostics, output routing and CI workflow; remaining gaps are listed in `ARCHITECTURE.md` |
-| Native DSP | Verified (host) | `tools/run_host_tests.sh`: 21 DSP checks at each of 48 kHz and 44.1 kHz, plus 8 offline processor checks; zero failures. Kotlin separation check skipped because the Gradle compiler JAR was not installed |
-| Fallback orchestration unit tests | Pending CI | JUnit tests cover primary success, create failure, apply failure, release-before-fallback, exhausted candidates and release exceptions |
-| Android unit tests | Blocked locally | Gradle could not resolve Android Gradle Plugin 8.5.2 because repository DNS/network resolution was unavailable |
-| Debug / release APK | Blocked locally | Same plugin-resolution failure prevented Gradle configuration; no APK from this revision is claimed |
-| AudioEffect API creation | API-level diagnostics only | Runtime diagnostics try available effects and read back selected values; no attached audio result is claimed |
-| Other-app session attachment | Unverified on device | Broadcast/session handling implemented; no physical device evidence |
-| System-wide processing | Unverified | Session 0 is deprecated/OEM-dependent; no controlled loopback comparison |
-| Spotify, YouTube, Chrome, SoundCloud | Not tested | Requires hands-on testing on a device |
-| Redmi Note 9S / Android 12 | Not tested | Device unavailable in this environment |
-| Bluetooth, wired, speaker | Not tested | No route-specific audio measurements |
+| Source audit | PARTIAL | Reviewed Android configuration, session/fallback handling, DSP, diagnostics, output routing and CI; remaining gaps are listed in `ARCHITECTURE.md` |
+| Native DSP | VERIFIED (host signal tests) | `tools/run_host_tests.sh`: 21 measured checks at each of 48 kHz and 44.1 kHz, plus 8 offline processor checks; zero failures |
+| Fallback orchestration | VERIFIED (unit tests) | 7 JUnit cases cover primary success, null/throwing creation, rejected/throwing configuration, release-before-fallback, exhausted candidates and release exceptions |
+| Gradle validation | VERIFIED (GitHub Actions) | Run `49813265525`, commit `d367d2f4d89c83d4119780205dc22feb0f481110`; wrapper validation and `./gradlew help` passed with JDK 17 |
+| Debug / release APK | VERIFIED (GitHub Actions) | Same run completed `testDebugUnitTest`, `assembleDebug`, `assembleRelease`, and uploaded `SONIQ-apks` |
+| AudioEffect API stages | PARTIAL | Diagnostic probes report API availability, object creation, enable readback and parameter readback; no physical-device result |
+| Session attachment | NOT TESTED | Android accepts the session ID in the constructor, but exposes no independent attachment readback |
+| System-wide processing | NOT TESTED | Session 0 is deprecated/OEM-dependent; no controlled loopback comparison |
+| Spotify, YouTube, Chrome, SoundCloud | NOT TESTED | Requires hands-on testing on a device |
+| Redmi Note 9S / Android 12 | NOT TESTED | Device unavailable in this environment |
+| Bluetooth, wired, speaker | NOT TESTED | No route-specific audio measurements |
 
-The first local Gradle attempt also used the environment's Java 27 runtime, which Kotlin's version
-parser rejected. Retrying with JDK 17 passed that compatibility hurdle but then stopped at dependency
-resolution (Android Gradle Plugin unavailable). Existing GitHub Actions success for an earlier
-revision does not verify this revision's source changes.
+The installed local JDK 27 is incompatible with the project's Kotlin version, and local dependency
+resolution is blocked by DNS. CI used JDK 17 and successfully built this exact commit. The first
+CI attempt found Kotlin type errors; a subsequent CI run passed after they were fixed. A later
+Gradle-validation retry encountered Maven Central HTTP 429 responses, then passed on rerun.
+
+The generated APKs are in the `SONIQ-apks` artifact of run `49813265525`. Downloaded copies are:
+
+- Debug: `app/build/outputs/ci-artifacts/debug/app-debug.apk`
+- Release: `app/build/outputs/ci-artifacts/release/app-release.apk`
 
 ## Required device test before claiming system-wide support
 

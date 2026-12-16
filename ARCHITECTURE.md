@@ -73,7 +73,8 @@ been device-tested.
   modifying Spotify, YouTube, Chrome, SoundCloud or other apps.
 - No instrumentation/loopback evidence currently verifies platform effects on physical output.
 - The output route is detected for diagnostics, but per-output persisted profiles and verified
-  automatic effect re-routing are not implemented.
+  automatic effect re-routing are not implemented. Device-list changes trigger a best-effort
+  release/retry; audible continuity across a route change remains unverified.
 - The repository does not yet include a complete editable/importable/exportable custom-preset
   manager or a device-tested app compatibility catalog.
 - Device-specific battery, latency and crash recovery measurements remain outstanding.
