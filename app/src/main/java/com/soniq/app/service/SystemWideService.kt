@@ -250,7 +250,7 @@ class SystemWideService : Service() {
                                     it.prepare(SAMPLE_RATE)
                                     it.applyAll(SoniqRuntime.settings.value.with(P.MASTER, 1f))
                                 }
-                                source.setEngine(engine)
+                                source.installEngine(engine)
                             }
                             val ids = source.sessionIds
                             val attached = attachMute(ids)
@@ -449,7 +449,7 @@ class SystemWideService : Service() {
             synchronized(engineLock) { engine?.applyAll(settings) }
         }
 
-        fun setEngine(value: NativeEngine?) {
+        fun installEngine(value: NativeEngine?) {
             synchronized(engineLock) {
                 engine?.release()
                 engine = value
