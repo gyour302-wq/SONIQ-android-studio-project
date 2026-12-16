@@ -4,6 +4,8 @@
 
 - Fixed stale global-output status when SONIQ is off: platform effect objects are released and the
   app now explicitly reports that system processing is inactive.
+- Added a size-checked arm64 Release APK artifact for Redmi Note 9S downloads, while retaining the
+  universal debug and release APKs.
 - Distinguished API-level `AudioEffect` acceptance from verified audible processing in reports and
   user-facing status text.
 - Marked source-app session announcements as informational rather than a passing processing test.

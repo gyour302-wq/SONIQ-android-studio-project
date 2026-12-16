@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val ndkAbis = providers.gradleProperty("soniqAbi").orNull
+    ?.let { listOf(it) }
+    ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+
 android {
     namespace = "com.soniq.app"
     compileSdk = 34
@@ -17,7 +21,7 @@ android {
 
         ndk {
             // Redmi Note 9S is arm64-v8a. x86_64 is included for the Android Studio emulator.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            abiFilters += ndkAbis
         }
         externalNativeBuild {
             cmake {

@@ -48,11 +48,31 @@ jobs:
       - name: Build debug and release APKs
         run: ./gradlew --no-daemon assembleDebug assembleRelease
 
-      - name: Upload APKs
+      - name: Preserve universal APKs and package Redmi 9S build
+        run: |
+          mkdir -p app/build/outputs/delivery
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/delivery/app-debug-universal.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/delivery/app-release-universal.apk
+          ./gradlew --no-daemon assembleRelease -PsoniqAbi=arm64-v8a
+          zip -9 -j app/build/outputs/delivery/size-check.zip app/build/outputs/apk/release/app-release.apk
+          size=$(stat -c '%s' app/build/outputs/delivery/size-check.zip)
+          echo "Redmi Note 9S package size: ${size} bytes"
+          test "$size" -lt 20000000
+          rm app/build/outputs/delivery/size-check.zip
+
+      - name: Upload universal APKs
         uses: actions/upload-artifact@v4
         with:
           name: SONIQ-apks
           if-no-files-found: error
           path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+            app/build/outputs/delivery/app-debug-universal.apk
+            app/build/outputs/delivery/app-release-universal.apk
+
+      - name: Upload small Redmi 9S APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SONIQ-Redmi-Note9S-arm64
+          if-no-files-found: error
+          compression-level: 9
+          path: app/build/outputs/apk/release/app-release.apk

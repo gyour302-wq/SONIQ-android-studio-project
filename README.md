@@ -22,6 +22,14 @@ The Compatibility screen reports `API_AVAILABLE`, `EFFECT_CREATED`, `EFFECT_ENAB
 The last two remain unverified until there is signal-comparison/device evidence. Its optional playback-capture tests still request MediaProjection consent;
 those are diagnostics only and are not needed for platform audio effects.
 
+For a Redmi Note 9S, download the `SONIQ-Redmi-Note9S-arm64` GitHub Actions artifact and extract the
+APK from the downloaded archive. It is an arm64 Release build; the regular `SONIQ-apks` artifact
+still contains the universal Debug and Release APKs.
+
+SONIQ starts OFF. Tap the power control at the top of Home to attempt system effects. OFF releases
+platform effect objects and leaves other apps' original audio unchanged. Turning it ON is still a
+best-effort Android API path, not proof that other apps' audio is processed.
+
 ## Build
 
 Use Android SDK platform 34, Build Tools 34.0.0, CMake 3.22.1, NDK 26.1.10909125 and JDK 17:

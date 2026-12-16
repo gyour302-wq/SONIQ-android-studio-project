@@ -18,6 +18,9 @@ changed what a listener heard.
 | SoundCloud | Not tested | No verified session attachment or output comparison |
 | Bluetooth / wired / phone speaker | Not tested | Route classification exists; effect output has not been measured |
 
+The workflow provides a separate arm64 Release APK artifact for Redmi Note 9S downloads; universal
+Debug and Release APKs remain available in the regular artifact.
+
 ## Redmi Note 9S / Android 12 procedure
 
 1. Install the same-signed Debug APK; preserve the installed app when updating.
