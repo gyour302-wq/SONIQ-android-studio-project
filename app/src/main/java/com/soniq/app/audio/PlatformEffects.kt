@@ -233,9 +233,9 @@ class PlatformEffects {
 
     private fun activate(e: Entry, s: Settings, masterOn: Boolean): Boolean {
         val result = activateFirstSupported(
-            candidates = listOf(
-                { create(e); e.takeIf { it.hasEffects } },
-                { create(e, legacyOnly = true); e.takeIf { it.hasEffects } },
+            candidates = listOf<() -> Entry?>(
+                { create(e); if (e.hasEffects) e else null },
+                { create(e, legacyOnly = true); if (e.hasEffects) e else null },
             ),
             configure = { apply(it, s, masterOn) },
             release = { dispose(it) },
@@ -313,7 +313,7 @@ class PlatformEffects {
             e.loud?.let {
                 val gain = if (s.on(P.LOUD_ENABLE)) (s[P.LOUD_GAIN] * 100f).toInt() else 0
                 it.setTargetGain(gain)
-                if (it.targetGain != gain) throw IllegalStateException("Loudness Enhancer gain readback mismatch")
+                if (it.targetGain != gain.toFloat()) throw IllegalStateException("Loudness Enhancer gain readback mismatch")
                 it.enabled = on && s.on(P.LOUD_ENABLE)
                 if (it.enabled != (on && s.on(P.LOUD_ENABLE))) throw IllegalStateException("Loudness Enhancer enable readback mismatch")
                 reportApplied(e, "Loudness Enhancer", on && s.on(P.LOUD_ENABLE))
